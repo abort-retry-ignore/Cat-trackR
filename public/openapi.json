@@ -1,0 +1,174 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cat TrackR External API",
+    "version": "1.0.0",
+    "description": "Agent-facing external API for Cat TrackR. Authenticate with a Bearer API key from the `APP_EXTERNAL_API_KEY` environment variable.\n\nExample:\n\nAuthorization: Bearer ct_change_me"
+  },
+  "servers": [
+    {
+      "url": "/api/ext",
+      "description": "External API (relative to your deployment)"
+    }
+  ],
+  "security": [
+    { "bearerAuth": [] }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Bearer token from APP_EXTERNAL_API_KEY"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "detail": { "type": ["string", "null"] }
+        }
+      },
+      "ExternalStatus": {
+        "type": "object",
+        "properties": {
+          "generatedAt": { "type": "string", "format": "date-time" },
+          "household": { "type": ["object", "null"] },
+          "pet": { "type": ["object", "null"] },
+          "flap": { "type": ["object", "null"] },
+          "solar": { "type": "object" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "summary": "Get combined household, pet, flap, and solar state",
+        "responses": {
+          "200": {
+            "description": "Current status snapshot",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ExternalStatus" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/history": {
+      "get": {
+        "summary": "Get paginated flap and manual history",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": { "type": "integer", "default": 1 }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": { "type": "integer", "default": 10, "minimum": 5, "maximum": 25 }
+          }
+        ],
+        "responses": {
+          "200": { "description": "History page" }
+        }
+      }
+    },
+    "/solar-settings": {
+      "get": {
+        "summary": "Read current solar settings",
+        "responses": { "200": { "description": "Solar settings" } }
+      },
+      "put": {
+        "summary": "Update solar settings and optionally apply them",
+        "responses": { "200": { "description": "Updated solar settings" } }
+      }
+    },
+    "/solar-preview": {
+      "get": {
+        "summary": "Preview sunrise, sunset, and adjusted solar curfew times",
+        "responses": { "200": { "description": "Solar preview" } }
+      }
+    },
+    "/flap/locking": {
+      "post": {
+        "summary": "Set flap locking mode",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["mode"],
+                "properties": {
+                  "mode": { "type": "integer", "enum": [0, 1, 2, 3] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated status snapshot" }
+        }
+      }
+    },
+    "/flap/curfew": {
+      "post": {
+        "summary": "Set flap curfew using local household times",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["enabled"],
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "lockTimeLocal": { "type": "string", "example": "18:05" },
+                  "unlockTimeLocal": { "type": "string", "example": "06:00" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated status snapshot" }
+        }
+      }
+    },
+    "/pet/location": {
+      "post": {
+        "summary": "Manually mark the pet inside or outside",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["position"],
+                "properties": {
+                  "position": { "type": "integer", "enum": [1, 2] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated status snapshot" }
+        }
+      }
+    }
+  }
+}

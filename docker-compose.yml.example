@@ -1,0 +1,15 @@
+services:
+  frontend:
+    # Use :latest for the newest image, or pin to a specific tag like :v1.0.0 or :sha-abcdef1
+    image: ghcr.io/abort-retry-ignore/cat-trackr:latest
+    ports:
+      - "3005:3005"
+    environment:
+      - SUREHUB_EMAIL=your@email.com
+      - SUREHUB_PASSWORD=your_surehub_password
+      - SUREHUB_HOST=app-api.production.surehub.io
+      - APP_LOGIN_USERNAME=your_username
+      - APP_LOGIN_PASSWORD=your_password
+      - APP_EXTERNAL_API_KEY=ct_change_me
+    volumes:
+      - ./data:/app/data
