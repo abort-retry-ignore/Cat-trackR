@@ -6,6 +6,17 @@ It is a self-hosted dashboard for monitoring and controlling a Sure Petcare cat 
 
 Instead of poking at a sluggish vendor app and manually updating curfew times through the year, Cat TrackR talks directly to the Sure Petcare cloud API and lets the flap follow sunrise and sunset.
 
+## Screenshots
+
+<p align="center">
+  <img src="./images/cat_trackr_desktop.png" alt="Cat TrackR desktop dashboard" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./images/cat_trackr_iphone1.jpeg" alt="Cat TrackR on iPhone" width="32%" />
+  <img src="./images/cat_trackr_iphone2.jpeg" alt="Cat TrackR on iPhone" width="32%" />
+</p>
+
 ## What It Does
 
 - shows whether your cat is currently inside or outside
