@@ -1115,28 +1115,51 @@ function getInsideDurationBeforeOutsideLog(outsideLog, petLogs) {
   return outsideStart - previousOutsideEnd
 }
 
-function findMovementEventNearTime(events, targetTime, direction) {
+const INFERRED_MOVEMENT_MATCH_WINDOW_MS = 10 * 60 * 1000
+
+function findNearestUnusedMovementEvent(events, targetTime, direction, usedEventIds = new Set()) {
   const targetMs = new Date(targetTime).getTime()
   if (!Number.isFinite(targetMs)) return null
 
-  return events.find(event => {
-    if (event?.type !== 0) return false
-    if (event.movements?.[0]?.direction !== direction) return false
+  let nearestEvent = null
+  let nearestDistance = Number.POSITIVE_INFINITY
+
+  for (const event of events) {
+    if (event?.type !== 0) continue
+    if (event.movements?.[0]?.direction !== direction) continue
+    if (usedEventIds.has(event.id)) continue
+
     const eventMs = new Date(event.created_at).getTime()
-    if (!Number.isFinite(eventMs)) return false
-    return Math.abs(eventMs - targetMs) <= 2000
-  }) || null
+    if (!Number.isFinite(eventMs)) continue
+
+    const distance = Math.abs(eventMs - targetMs)
+    if (distance > INFERRED_MOVEMENT_MATCH_WINDOW_MS) continue
+
+    if (distance < nearestDistance) {
+      nearestEvent = event
+      nearestDistance = distance
+    }
+  }
+
+  return nearestEvent
 }
 
 function buildInferredHistoryItems(events, petLogs = []) {
   const inferred = []
+  const usedExitEventIds = new Set()
+  const usedReturnEventIds = new Set()
+  const petName = events.find(event => event.pets?.[0]?.name)?.pets?.[0]?.name || 'Cat'
 
-  for (const log of petLogs) {
-    if (!log || log.active) continue
+  const completedLogs = petLogs
+    .filter(log => log && !log.active)
+    .sort((a, b) => new Date(a.from).getTime() - new Date(b.from).getTime())
 
-    const hasExitEvent = findMovementEventNearTime(events, log.from, 2)
-    const hasReturnEvent = findMovementEventNearTime(events, log.to, 1)
-    const petName = events.find(event => event.pets?.[0]?.name)?.pets?.[0]?.name || 'Cat'
+  for (const log of completedLogs) {
+    const hasExitEvent = findNearestUnusedMovementEvent(events, log.from, 2, usedExitEventIds)
+    const hasReturnEvent = findNearestUnusedMovementEvent(events, log.to, 1, usedReturnEventIds)
+
+    if (hasExitEvent) usedExitEventIds.add(hasExitEvent.id)
+    if (hasReturnEvent) usedReturnEventIds.add(hasReturnEvent.id)
 
     if (hasReturnEvent && !hasExitEvent) {
       inferred.push({
