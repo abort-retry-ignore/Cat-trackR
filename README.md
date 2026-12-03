@@ -114,6 +114,7 @@ Core environment variables:
 | `APP_LOGIN_USERNAME`   | Optional dashboard login username |
 | `APP_LOGIN_PASSWORD`   | Optional dashboard login password |
 | `APP_EXTERNAL_API_KEY` | Bearer token for the external API |
+| `TRUST_PROXY`          | Set behind a reverse proxy (usually `1`, the number of proxy hops) so login rate limiting sees real client IPs |
 
 Runtime data is stored in `./data`.
 

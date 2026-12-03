@@ -191,7 +191,8 @@ function App() {
       if (!resp.ok) throw new Error(`API returned ${resp.status}`)
       const data = await resp.json()
       setHistory(data.events || [])
-      setDailySummary(data.dailySummary || null)
+      // The server only sends the daily summary with page 1; keep it while browsing older pages.
+      if (page === 1) setDailySummary(data.dailySummary || null)
       setHistoryPage(data.page || page)
       setHistoryHasMore(Boolean(data.hasMore))
     } catch (error) {

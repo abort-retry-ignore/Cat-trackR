@@ -131,6 +131,8 @@ Current behavior:
 - unauthenticated API requests return `401`
 - login sets an HTTP-only signed cookie named `cattrackr_session`
 - logout is `POST /auth/logout`
+- failed logins are limited to 5 per client IP per 15 minutes; a successful login clears the count
+- the post-login `redirect` must be a same-site path, anything else falls back to `/`
 
 ### PWA
 
@@ -339,6 +341,8 @@ Current mapped event types:
 - `type 20` flap state snapshots from Sure
 - local `manual-position` entries for manual inside/outside marks
 
+Paging follows Sure's timeline pages. Each page also includes the manual entries that fall between its oldest Sure event and the previous page's oldest Sure event, so a page can hold more than `pageSize` events. `hasMore` is true while Sure returns full pages.
+
 Important limitation:
 - Sure does not explicitly expose a "looked through flap" event
 - the app labels ambiguous flap movement events without a usable direction as `Looked through flap`
@@ -495,6 +499,7 @@ Current runtime env for `frontend`:
 | `APP_LOGIN_PASSWORD` | dashboard login password |
 | `APP_EXTERNAL_API_KEY` | Bearer token for `/api/ext/*` |
 | `APP_SESSION_SECRET` | optional override for cookie signing secret |
+| `TRUST_PROXY` | optional Express `trust proxy` value; set it behind a reverse proxy (usually `1`) so `req.ip`, and with it the login rate limit, uses the real client address |
 
 ---
 

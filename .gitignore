@@ -15,6 +15,9 @@ dist-ssr
 # Local config with real credentials - do not commit
 docker-compose.yml
 
+# Runtime data (settings with your address, manual history) - do not commit
+/data/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

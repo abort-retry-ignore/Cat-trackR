@@ -69,6 +69,7 @@
     "/history": {
       "get": {
         "summary": "Get paginated flap and manual history",
+        "description": "Pages follow Sure's timeline pages. Manual inside/outside entries are merged into the page whose time window contains them, so a page can hold more than pageSize events. The daily summary is only included on page 1.",
         "parameters": [
           {
             "name": "page",

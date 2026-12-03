@@ -12,6 +12,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const SurepetApi = require('./lib/surepet-api.cjs')
 const app = express()
+
+// Behind a reverse proxy, set TRUST_PROXY (usually the number of proxy hops, e.g. `1`) so
+// req.ip is the real client address. Unset, req.ip is the socket address and client-supplied
+// X-Forwarded-For headers are ignored.
+function parseTrustProxy(value) {
+  const trimmed = String(value).trim()
+  if (trimmed === 'true') return true
+  if (trimmed === 'false') return false
+  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  return trimmed
+}
+
+if (process.env.TRUST_PROXY) {
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY))
+}
+
 app.use(cors())
 app.use(express.json())
 app.use(express.urlencoded({ extended: false }))
@@ -47,20 +63,20 @@ function getLoginAttempts(ip) {
   return { count: recent.length, timestamps: recent }
 }
 
-function recordLoginAttempt(ip, success) {
-  const now = Date.now()
-  const entry = loginAttempts.get(ip) || { timestamps: [], lastFailure: 0 }
-  entry.timestamps.push(now)
-  if (!success) entry.lastFailure = now
+function recordFailedLogin(ip) {
+  const entry = loginAttempts.get(ip) || { timestamps: [] }
+  entry.timestamps.push(Date.now())
   loginAttempts.set(ip, entry)
 }
 
+function clearFailedLogins(ip) {
+  loginAttempts.delete(ip)
+}
+
 function getClientIp(req) {
-  return req.headers['x-forwarded-for']?.split(',')[0]?.trim()
-    || req.headers['x-real-ip']
-    || req.connection?.remoteAddress
-    || req.socket?.remoteAddress
-    || 'unknown'
+  // req.ip only honours X-Forwarded-For when TRUST_PROXY is configured, so clients
+  // cannot dodge the login limit by sending their own forwarding headers.
+  return req.ip || req.socket?.remoteAddress || 'unknown'
 }
 
 setInterval(() => {
@@ -129,6 +145,24 @@ function escapeHtml(value = '') {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+}
+
+const REDIRECT_BASE = 'http://cattrackr.invalid'
+
+// Only same-origin paths may be used as post-login redirects. Anything else (absolute URLs,
+// protocol-relative `//host`, `/\host`, which browsers read as `//host`) falls back to `/`.
+// Login and auth routes are excluded so a crafted link cannot cause a redirect loop.
+function sanitizeRedirectPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
+
+  try {
+    const url = new URL(value, REDIRECT_BASE)
+    if (url.origin !== REDIRECT_BASE) return '/'
+    if (url.pathname === '/login' || url.pathname.startsWith('/auth/')) return '/'
+    return `${url.pathname}${url.search}${url.hash}`
+  } catch {
+    return '/'
+  }
 }
 
 function buildAppleSplashMarkup() {
@@ -724,9 +758,10 @@ function clearApiCaches() {
       key === 'devices' ||
       key === 'households' ||
       key === 'pet-logs' ||
-      key === 'flap-state' ||
       key === 'daily-summary' ||
-      key.startsWith('history:')
+      key.startsWith('flap-state:') ||
+      key.startsWith('history:') ||
+      key.startsWith('remote-history:')
     ) {
       cache.delete(key)
     }
@@ -1424,6 +1459,32 @@ function buildHistoryItems(events, petLogs = []) {
   return items
 }
 
+function getEventTimeMs(event) {
+  const ms = new Date(event?.created_at).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+function getOldestEventTimeMs(events) {
+  let oldest = Number.POSITIVE_INFINITY
+  for (const event of events) {
+    const ms = getEventTimeMs(event)
+    if (ms !== null && ms < oldest) oldest = ms
+  }
+  return oldest
+}
+
+async function getRemoteHistoryPage(householdId, page, pageSize) {
+  return withCache(`remote-history:${householdId}:${page}:${pageSize}`, 30_000, async () => {
+    const response = await withSurepetAuth(token => surepet.getHistoryForHousehold(token, householdId, page, pageSize))
+    return Array.isArray(response) ? response : []
+  })
+}
+
+// Pages follow Sure's own timeline pages. Each page also carries the manual entries that fall in
+// its time window: from the oldest Sure event on this page (inclusive) up to the oldest Sure event
+// on the previous page (exclusive). The last Sure page takes every older manual entry. The windows
+// do not overlap, so every manual entry appears on exactly one page and no Sure event is dropped.
+// A page can therefore hold more than pageSize events.
 async function getHistory(page = 1, pageSize = 10) {
   const safePage = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1
   const safePageSize = Math.min(25, Math.max(5, Math.floor(pageSize) || 10))
@@ -1434,19 +1495,30 @@ async function getHistory(page = 1, pageSize = 10) {
     const householdId = households[0]?.id
 
     if (!householdId) {
-      return { events: [], page: safePage, pageSize: safePageSize, hasMore: false }
+      return { events: [], page: safePage, pageSize: safePageSize, dailySummary: null, hasMore: false }
     }
 
-    const [response, petLogs] = await Promise.all([
-      withSurepetAuth(token => surepet.getHistoryForHousehold(token, householdId, safePage, safePageSize)),
+    const [remoteItems, previousRemoteItems, petLogs] = await Promise.all([
+      getRemoteHistoryPage(householdId, safePage, safePageSize),
+      safePage > 1 ? getRemoteHistoryPage(householdId, safePage - 1, safePageSize) : Promise.resolve(null),
       getPetLogs()
     ])
-    const remoteItems = Array.isArray(response) ? response : []
-    const manualItems = safePage === 1 ? getManualHistory() : []
-    const merged = [...manualItems, ...remoteItems]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
-    const items = merged.slice(0, safePageSize)
+    if (previousRemoteItems && previousRemoteItems.length < safePageSize) {
+      // The previous page was already the last one and took every older manual entry.
+      return { events: [], page: safePage, pageSize: safePageSize, dailySummary: null, hasMore: false }
+    }
+
+    const remoteHasMore = remoteItems.length === safePageSize
+    const windowEnd = previousRemoteItems ? getOldestEventTimeMs(previousRemoteItems) : Number.POSITIVE_INFINITY
+    const windowStart = remoteHasMore ? getOldestEventTimeMs(remoteItems) : Number.NEGATIVE_INFINITY
+    const manualItems = getManualHistory().filter(item => {
+      const ms = getEventTimeMs(item)
+      return ms !== null && ms >= windowStart && ms < windowEnd
+    })
+
+    const items = [...manualItems, ...remoteItems]
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
     const dailySummary = safePage === 1 ? await getDailySummary() : null
 
@@ -1455,9 +1527,7 @@ async function getHistory(page = 1, pageSize = 10) {
       page: safePage,
       pageSize: safePageSize,
       dailySummary,
-      hasMore: safePage === 1
-        ? (manualItems.length + remoteItems.length) > safePageSize || remoteItems.length === safePageSize
-        : remoteItems.length === safePageSize
+      hasMore: remoteHasMore
     }
   })
 }
@@ -1500,9 +1570,9 @@ app.get('/login', (req, res) => {
   }
 
   const user = getAuthenticatedUser(req)
-  const redirectTo = typeof req.query.redirect === 'string' ? req.query.redirect : '/'
+  const redirectTo = sanitizeRedirectPath(req.query.redirect)
   if (user) {
-    res.redirect(redirectTo || '/')
+    res.redirect(redirectTo)
     return
   }
 
@@ -1516,22 +1586,27 @@ app.post('/auth/login', (req, res) => {
     return
   }
 
+  const body = req.body ?? {}
+  const redirectTo = sanitizeRedirectPath(body.redirect || req.query.redirect)
   const clientIp = getClientIp(req)
   const attempts = getLoginAttempts(clientIp)
 
   if (attempts.count >= LOGIN_MAX_ATTEMPTS) {
     const retryAfterMs = LOGIN_WINDOW_MS - (Date.now() - attempts.timestamps[0])
     const retryAfterSec = Math.ceil(retryAfterMs / 1000)
+    res.setHeader('Retry-After', String(retryAfterSec))
     res.status(429).type('html').send(renderLoginPage(`Too many login attempts. Try again in ${retryAfterSec}s.`, redirectTo))
     return
   }
 
-  const username = String(req.body.username || '')
-  const password = String(req.body.password || '')
-  const redirectTo = String(req.body.redirect || req.query.redirect || '/')
+  const username = String(body.username || '')
+  const password = String(body.password || '')
 
-  if (username !== APP_LOGIN_USERNAME || password !== APP_LOGIN_PASSWORD) {
-    recordLoginAttempt(clientIp, false)
+  // Compare both fields every time so the response time does not reveal which one was wrong.
+  const usernameMatches = safeEqualStrings(username, APP_LOGIN_USERNAME)
+  const passwordMatches = safeEqualStrings(password, APP_LOGIN_PASSWORD)
+  if (!usernameMatches || !passwordMatches) {
+    recordFailedLogin(clientIp)
     const updated = getLoginAttempts(clientIp)
     const remaining = LOGIN_MAX_ATTEMPTS - updated.count
     const errorSuffix = remaining > 0 ? ` ${remaining} attempt${remaining !== 1 ? 's' : ''} remaining.` : ''
@@ -1539,9 +1614,9 @@ app.post('/auth/login', (req, res) => {
     return
   }
 
-  recordLoginAttempt(clientIp, true)
+  clearFailedLogins(clientIp)
   res.setHeader('Set-Cookie', buildSessionCookie(createSessionToken(username)))
-  res.redirect(redirectTo || '/')
+  res.redirect(redirectTo)
 })
 
 app.post('/auth/logout', (req, res) => {
