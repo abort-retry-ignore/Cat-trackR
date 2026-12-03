@@ -28,3 +28,9 @@ docker-compose.yml
 *.njsproj
 *.sln
 *.sw?
+# --- mytester / Playwright ---
+/test-results/
+/playwright-report/
+/blob-report/
+.auth/
+.env.e2e

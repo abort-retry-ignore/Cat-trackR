@@ -563,14 +563,7 @@ function App() {
       </div>
 
       {flash && (
-        <div style={{
-          position: 'fixed', top: '20px', right: '20px', zIndex: 9999,
-          padding: '12px 20px', borderRadius: '12px',
-          background: flash.ok ? 'var(--accent)' : 'var(--error)',
-          color: 'white', fontWeight: 600, fontSize: '0.9rem',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.4)',
-          animation: 'fadeIn 0.3s ease'
-        }}>
+        <div className={`flash-toast ${flash.ok ? '' : 'error'}`} role="status" aria-live="polite">
           {flash.msg}
         </div>
       )}
@@ -758,7 +751,7 @@ function App() {
                   className="battery-fill"
                   style={{
                     width: `${Math.max(0, Math.min(100, flapBatteryLevel))}%`,
-                    background: flapBatteryLevel <= 20 ? 'var(--danger)' : flapBatteryLevel <= 40 ? 'var(--warning)' : 'var(--success)'
+                    background: flapBatteryLevel <= 20 ? 'var(--error)' : flapBatteryLevel <= 40 ? 'var(--warning)' : 'var(--success)'
                   }}
                 />
               </div>
